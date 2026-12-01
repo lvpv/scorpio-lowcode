@@ -15,6 +15,8 @@
 
 本刀不创建 `web/`。前端不引用 Go 包，只调用 `/api/v1`。
 
+`GET /api/v1/dicts` 与 `GET /api/v1/dicts/{dictId}/items` 是已写出的只读路径。没有数据时返回空列表。字典的维护写入没有已写出的请求路径，因此没有 POST 或 PUT。
+
 ## 测试
 
 ```bash

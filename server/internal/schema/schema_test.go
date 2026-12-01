@@ -24,7 +24,7 @@ func TestApplyIsRepeatableAndEnforcesForeignKeys(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migration`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
+	if n != 2 {
 		t.Fatalf("migration rows %d", n)
 	}
 	_, err = db.Exec(`INSERT INTO tenant_admin_grant (

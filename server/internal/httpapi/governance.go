@@ -211,6 +211,50 @@ func (s *Server) handleGetDataScope(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"scope": value})
 }
 
+func (s *Server) handleListDicts(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := s.requireTenant(w, r, false)
+	if !ok {
+		return
+	}
+	items, err := s.Store.ListDicts(r.Context(), tenantID)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := []any{}
+	for _, item := range items {
+		out = append(out, map[string]any{
+			"id":     item.ID,
+			"name":   item.Name,
+			"status": item.Status,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleListDictItems(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := s.requireTenant(w, r, false)
+	if !ok {
+		return
+	}
+	items, err := s.Store.ListDictItems(r.Context(), tenantID, r.PathValue("dictId"))
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := []any{}
+	for _, item := range items {
+		out = append(out, map[string]any{
+			"id":       item.ID,
+			"valueKey": item.ValueKey,
+			"label":    item.Label,
+			"status":   item.Status,
+			"sort":     item.Sort,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
 	pri, ok := s.requirePlatform(w, r, false, false)
 	if !ok {

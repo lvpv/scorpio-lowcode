@@ -29,22 +29,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	// 人员身份的 R1/R2 尚未核定，本刀没有人员表。候选只包含已经存在的平台管理者账号。
+	// 人员身份的 R1/R2 尚未核定，本刀没有人员表。候选只包含该用户名下的平台账号，含已停用。
+	// 先按口令计数，再判断唯一命中是否可登录。已停用账号口令正确时不得先把它从候选里拿掉。
 	matched := []store.PlatformAccount{}
 	for _, acc := range accounts {
-		if !secret.VerifyPassword(acc.PasswordHash, body.Password) {
-			continue
+		if secret.VerifyPassword(acc.PasswordHash, body.Password) {
+			matched = append(matched, acc)
 		}
-		if acc.Status != "active" {
-			continue
-		}
-		matched = append(matched, acc)
 	}
 	if len(accounts) == 0 {
 		secret.VerifyPassword(s.DummyHash, body.Password)
 	}
 	now := s.now()
-	if len(matched) != 1 {
+	if len(matched) != 1 || matched[0].Status != "active" {
 		if err := s.Store.AddAudit(r.Context(), store.Audit{
 			At:         now,
 			ActorType:  "unknown",

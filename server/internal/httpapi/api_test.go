@@ -806,6 +806,160 @@ func TestAbsentRoutesStayAbsent(t *testing.T) {
 	}
 }
 
+func TestLoginCandidateCountKeepsDisabledAccounts(t *testing.T) {
+	e := newEnv(t, time.Hour)
+	activeHash, err := secret.HashPassword("same-pass", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledHash, err := secret.HashPassword("same-pass", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHash, err := secret.HashPassword("other-pass", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.srv.Store.DB().Exec(`
+		INSERT INTO platform_account (id, username, password_hash, must_change_password, status, created_at)
+		VALUES ('active-one', 'shared', ?, 0, 'active', '2026-12-01T08:00:00Z'),
+		       ('disabled-one', 'shared', ?, 0, 'disabled', '2026-12-01T08:00:00Z')`,
+		activeHash, disabledHash); err != nil {
+		t.Fatal(err)
+	}
+	_, unknownRaw := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "missing-user", "password": "same-pass",
+	}, false, false)
+	_, unknownMsg := errorParts(t, unknownRaw)
+
+	status, raw := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "shared", "password": "same-pass",
+	}, false, false)
+	code, msg := errorParts(t, raw)
+	if status != http.StatusUnauthorized || code != "LOGIN_FAILED" || msg != unknownMsg {
+		t.Fatalf("停用与可登录口令都正确时应同一类失败 %d %s", status, raw)
+	}
+	if strings.Contains(string(raw), "active-one") || strings.Contains(string(raw), "disabled-one") || len(e.cookies) != 0 {
+		t.Fatalf("不得登录活跃账号或透露同名 %s", raw)
+	}
+
+	if _, err := e.srv.Store.DB().Exec(`DELETE FROM platform_account WHERE id = 'active-one'`); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "shared", "password": "same-pass",
+	}, false, false)
+	code, msg = errorParts(t, raw)
+	if status != http.StatusUnauthorized || code != "LOGIN_FAILED" || msg != unknownMsg || len(e.cookies) != 0 {
+		t.Fatalf("唯一已停用候选口令正确时应同一类失败 %d %s", status, raw)
+	}
+
+	if _, err := e.srv.Store.DB().Exec(`
+		INSERT INTO platform_account (id, username, password_hash, must_change_password, status, created_at)
+		VALUES ('active-one', 'shared', ?, 0, 'active', '2026-12-01T08:00:00Z')`, otherHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.srv.Store.DB().Exec(`UPDATE platform_account SET password_hash = ? WHERE id = 'disabled-one'`, otherHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.srv.Store.DB().Exec(`UPDATE platform_account SET password_hash = ? WHERE id = 'active-one'`, activeHash); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "shared", "password": "same-pass",
+	}, false, false)
+	if status != http.StatusOK || asMap(t, raw)["subjectId"] != "active-one" {
+		t.Fatalf("只有活跃账号口令正确时应登录该账号 %d %s", status, raw)
+	}
+}
+
+func TestDictReads(t *testing.T) {
+	e := newEnv(t, time.Hour)
+	status, raw := e.call(http.MethodGet, "/api/v1/dicts", nil, false, false)
+	code, _ := errorParts(t, raw)
+	if status != http.StatusUnauthorized || code != "UNAUTHENTICATED" {
+		t.Fatalf("anon dicts %d %s", status, raw)
+	}
+	status, raw = e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "bootstrap-user", "password": "bootstrap-pass",
+	}, false, false)
+	if status != http.StatusOK {
+		t.Fatalf("login %d %s", status, raw)
+	}
+	status, raw = e.call(http.MethodGet, "/api/v1/dicts", nil, true, false)
+	code, _ = errorParts(t, raw)
+	if status != http.StatusForbidden || code != "MUST_CHANGE_PASSWORD" {
+		t.Fatalf("dict gate %d %s", status, raw)
+	}
+	e.ready()
+	status, raw = e.call(http.MethodGet, "/api/v1/dicts", nil, true, false)
+	code, _ = errorParts(t, raw)
+	if status != http.StatusForbidden || code != "PERMISSION_DENIED" {
+		t.Fatalf("未进入租户 %d %s", status, raw)
+	}
+	created := asMap(t, mustCall(t, e, http.MethodPost, "/api/v1/platform/tenants", map[string]any{"name": "甲"}))
+	tenantID := created["id"].(string)
+	e.call(http.MethodPost, "/api/v1/platform/tenants/"+tenantID+"/enter", map[string]any{}, true, true)
+	if len(asSlice(t, mustCall(t, e, http.MethodGet, "/api/v1/dicts", nil))) != 0 {
+		t.Fatal("无字典时应为空列表")
+	}
+	if len(asSlice(t, mustCall(t, e, http.MethodGet, "/api/v1/dicts/missing/items", nil))) != 0 {
+		t.Fatal("没有该字典时选项应为空列表")
+	}
+	other := asMap(t, mustCall(t, e, http.MethodPost, "/api/v1/platform/tenants", map[string]any{"name": "乙"}))
+	if _, err := e.srv.Store.DB().Exec(`
+		INSERT INTO dict (id, tenant_id, name, status) VALUES
+		  ('dict-1', ?, '颜色', 'active'),
+		  ('dict-2', ?, '别处', 'active')`, tenantID, other["id"]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.srv.Store.DB().Exec(`
+		INSERT INTO dict_item (id, dict_id, value_key, label, status, sort) VALUES
+		  ('item-2', 'dict-1', 'blue', '蓝', 'disabled', 2),
+		  ('item-1', 'dict-1', 'red', '红', 'active', 1),
+		  ('item-x', 'dict-2', 'other', '别处项', 'active', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	dicts := asSlice(t, mustCall(t, e, http.MethodGet, "/api/v1/dicts", nil))
+	if len(dicts) != 1 {
+		t.Fatalf("dicts %#v", dicts)
+	}
+	dict := dicts[0].(map[string]any)
+	if dict["id"] != "dict-1" || dict["name"] != "颜色" || dict["status"] != "active" || len(dict) != 3 {
+		t.Fatalf("dict fields %#v", dict)
+	}
+	items := asSlice(t, mustCall(t, e, http.MethodGet, "/api/v1/dicts/dict-1/items", nil))
+	if len(items) != 2 {
+		t.Fatalf("items %#v", items)
+	}
+	first := items[0].(map[string]any)
+	second := items[1].(map[string]any)
+	if first["id"] != "item-1" || first["valueKey"] != "red" || first["label"] != "红" || first["status"] != "active" || first["sort"] != float64(1) || len(first) != 5 {
+		t.Fatalf("item fields %#v", first)
+	}
+	if second["id"] != "item-2" || second["valueKey"] != "blue" || second["status"] != "disabled" || second["sort"] != float64(2) {
+		t.Fatalf("second %#v", second)
+	}
+	if len(asSlice(t, mustCall(t, e, http.MethodGet, "/api/v1/dicts/dict-2/items", nil))) != 0 {
+		t.Fatal("不得读到其他租户的字典项")
+	}
+	for _, path := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/dicts"},
+		{http.MethodPut, "/api/v1/dicts/dict-1"},
+		{http.MethodPost, "/api/v1/dicts/dict-1/items"},
+		{http.MethodGet, "/api/v1/file-rules"},
+	} {
+		var payload any
+		if path.method != http.MethodGet {
+			payload = map[string]any{}
+		}
+		status, raw = e.call(path.method, path.path, payload, true, true)
+		if status != http.StatusNotFound {
+			t.Fatalf("%s %s -> %d %s", path.method, path.path, status, raw)
+		}
+	}
+}
+
 func TestLoginAuditDoesNotStorePassword(t *testing.T) {
 	e := newEnv(t, time.Hour)
 	e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{

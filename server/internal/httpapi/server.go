@@ -46,6 +46,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/roles/{roleId}/data-scope", s.handlePutDataScope)
 	mux.HandleFunc("GET /api/v1/roles/{roleId}/data-scope", s.handleGetDataScope)
 	mux.HandleFunc("GET /api/v1/audit-logs", s.handleAuditLogs)
+	mux.HandleFunc("GET /api/v1/dicts", s.handleListDicts)
+	mux.HandleFunc("GET /api/v1/dicts/{dictId}/items", s.handleListDictItems)
 	mux.HandleFunc("GET /api/v1/portal", s.handlePortal)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "NOT_FOUND", "没有这个接口。")
