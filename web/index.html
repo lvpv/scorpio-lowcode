@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>scorpio-lowcode</title>
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('scorpio-lowcode.appearance') === 'dark') {
+            document.documentElement.setAttribute('data-appearance', 'dark')
+            document.documentElement.style.colorScheme = 'dark'
+          }
+        } catch (error) {
+          /* 读不到本地外观时保持浅色。 */
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
